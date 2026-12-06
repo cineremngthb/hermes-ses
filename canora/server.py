@@ -145,6 +145,12 @@ class State:
 def _load():
     try:
         eng = Engine()
+        # Isınma: modelin ilk çalışması tek seferlik ek süre ister (VPS'te ölçüldü).
+        # Bunu uyanırken yap ki videodaki ilk cümle beklemesin.
+        try:
+            eng.synth("Merhaba.", VOICES[0], 1.0)
+        except Exception:
+            pass
         with State.gate:
             State.engine = eng
             State.error = None
