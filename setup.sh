@@ -77,11 +77,9 @@ if [ "$MODE" = "traefik" ]; then
   grep -q '^TRAEFIK_ENTRY=' .env    || echo "TRAEFIK_ENTRY=$ENTRY" >> .env
   grep -q '^TRAEFIK_RESOLVER=' .env || echo "TRAEFIK_RESOLVER=$RESOLVER" >> .env
 fi
-# 2 veya daha az çekirdek (örn. Hostinger KVM 2): Canora'yı 1 çekirdekle sınırla
-if [ "$(nproc 2>/dev/null || echo 4)" -le 2 ] && ! grep -q '^CANORA_CPUS=' .env; then
-  printf 'CANORA_CPUS=1.0\nCANORA_THREADS=1\n' >> .env
-  echo "Az çekirdek algılandı: Canora 1 çekirdekle sınırlandı."
-fi
+# Not: Canora en fazla 2 çekirdek kullanır ama işlemci önceliği düşüktür (cpu_shares 256):
+# yarışma olursa Hermes ve dashboard'lar önce gelir. 1 çekirdekle sınırlamak sesi gerçek
+# zamanın altına düşürüp dublajı yetiştiremiyordu (KVM 2'de ölçüldü).
 set -a; . ./.env; set +a
 
 # ---------- 3) Caddy modunda port kontrolü ----------

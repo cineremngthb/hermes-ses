@@ -78,8 +78,8 @@ Canora'nın uygun olup olmadığını söyler.
   önce gelir, Canora sadece boşta kalan işlemciyi kullanır.
 - **Bellek biterse önce Canora kapanır** (`oom_score_adj: 900`), Hermes'e dokunulmaz.
 - Aynı cümle tekrar istenirse önbellekten gelir (ileri-geri sarmada işlemci harcamaz).
-- 2 veya daha az çekirdekte (örn. Hostinger KVM 2) `setup.sh` Canora'yı **otomatik olarak
-  1 çekirdekle** sınırlar; diğer çekirdek her zaman Hermes ve dashboard'lara kalır.
+- Canora en fazla 2 çekirdek kullanır ama önceliği düşük; KVM 2'de 1 çekirdek sınırı sesi
+  gerçek zamanın altına düşürdüğü için kaldırıldı. Hız ölçümü: `./hiz-testi.sh`
 - Bellek darsa sadece izlerken çalıştır:
   `docker compose stop canora` / `docker compose start canora`
 - İlk derleme (5–15 dk) ağır bir iş; Hermes'in zamanlanmış taramalarının olmadığı bir

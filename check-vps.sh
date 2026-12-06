@@ -43,8 +43,7 @@ if [ "$cores" -le 1 ]; then
   echo "İŞLEMCİ: TEK ÇEKİRDEK — izlerken dashboard'lar belirgin yavaşlar. Edge daha uygun."
   ok=0
 elif [ "$cores" -eq 2 ]; then
-  echo "İŞLEMCİ: 2 ÇEKİRDEK — izlerken dashboard'lar hafif yavaşlayabilir."
-  echo "  Öneri: .env içine CANORA_CPUS=1.0 ve CANORA_THREADS=1 yaz."
+  echo "İŞLEMCİ: 2 ÇEKİRDEK — yeterli. Canora'nın önceliği düşük; yarışmada Hermes önce gelir."
 else
   echo "İŞLEMCİ: ${cores} ÇEKİRDEK — rahat, Canora en fazla 2 çekirdek kullanır."
 fi
