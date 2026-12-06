@@ -1,0 +1,35 @@
+# Tek giriş noktası: HTTPS (otomatik sertifika) + Bearer token + CORS.
+# CORS gerekli çünkü eklentinin arka plan betiği farklı bir kaynaktan istek atar.
+{$TTS_DOMAIN} {
+	route {
+		# Tüm yanıtlara tek bir CORS başlığı (defer: üst servisin başlığını ezer, çift başlık olmaz)
+		header {
+			defer
+			Access-Control-Allow-Origin "*"
+			Access-Control-Allow-Methods "POST, GET, OPTIONS"
+			Access-Control-Allow-Headers "Authorization, Content-Type"
+			Access-Control-Max-Age "86400"
+			-Server
+		}
+
+		# Tarayıcının ön kontrol isteği: token istemeden 204 dön
+		@preflight method OPTIONS
+		respond @preflight 204
+
+		# Doğru token yoksa içeri alma
+		@noauth not header Authorization "Bearer {$TTS_TOKEN}"
+		respond @noauth "yetkisiz" 401
+
+		handle_path /canora/* {
+			reverse_proxy canora:8000
+		}
+		handle_path /edge/* {
+			reverse_proxy edge:5050
+		}
+		handle_path /piper/* {
+			reverse_proxy piper:8000
+		}
+
+		respond "TR Dublaj TTS koprusu calisiyor" 200
+	}
+}

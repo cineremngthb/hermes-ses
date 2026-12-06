@@ -1,0 +1,15 @@
+# Türkçe piper sesleri (rhasspy/piper-voices). Tek konuşmacılı modeller.
+tts-1:
+  fettah:
+    model: voices/tr_TR-fettah-medium.onnx
+  fahrettin:
+    model: voices/tr_TR-fahrettin-medium.onnx
+  dfki:
+    model: voices/tr_TR-dfki-medium.onnx
+tts-1-hd:
+  fettah:
+    model: voices/tr_TR-fettah-medium.onnx
+  fahrettin:
+    model: voices/tr_TR-fahrettin-medium.onnx
+  dfki:
+    model: voices/tr_TR-dfki-medium.onnx

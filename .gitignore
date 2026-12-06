@@ -1,0 +1,6 @@
+# Sunucuya özgü, ASLA repoya girmez
+.env
+docker-compose.override.yml
+voices/
+__pycache__/
+*.pyc

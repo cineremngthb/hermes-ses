@@ -1,0 +1,89 @@
+# Hermes ses kapısı (TR Dublaj seslendirme; ileride dikte) — Hermes VPS'ine eklenir. Hermes'ten ayrı bir Docker projesidir.
+#
+# İki çalışma şekli var; setup.sh hangisi olduğunu KENDİSİ algılar:
+#   - Sunucuda Traefik varsa (Hostinger Docker şablonları): Canora mevcut Traefik'e
+#     etiketlerle bağlanır, sertifikayı Traefik alır. Caddy hiç kurulmaz.
+#   - Traefik yoksa: caddy profili açılır (HTTPS + token + CORS).
+#
+# Güvenlik: hiçbir servis portu doğrudan dışarı açılmaz; sadece proxy üzerinden erişilir.
+
+services:
+  canora:
+    build: ./canora
+    image: hermes-canora-tts:local
+    profiles: ["canora"]
+    restart: unless-stopped
+    environment:
+      - TTS_TOKEN=${TTS_TOKEN}
+      - CANORA_THREADS=${CANORA_THREADS:-2}
+      - CANORA_CONCURRENCY=1
+    expose:
+      - "8000"
+    # Hermes'in diğer işlerini korumak için:
+    # cpu_shares 256 (varsayılan 1024): işlemci için yarışma olursa dashboard'lar ve
+    #   Hermes ÖNCE gelir; Canora sadece boşta kalan işlemciyi kullanır.
+    # oom_score_adj 900: bellek biterse çekirdek önce Canora'yı kapatır, Hermes'e dokunmaz.
+    cpu_shares: 256
+    oom_score_adj: 900
+    deploy:
+      resources:
+        limits:
+          cpus: "${CANORA_CPUS:-2.0}"
+          memory: 2g
+    labels:
+      # Traefik varsa kullanılır; yoksa etkisizdir.
+      - "traefik.enable=true"
+      - "traefik.http.routers.hermes-ses-canora.rule=Host(`${TTS_DOMAIN}`) && PathPrefix(`/canora`)"
+      - "traefik.http.routers.hermes-ses-canora.entrypoints=${TRAEFIK_ENTRY:-websecure}"
+      - "traefik.http.routers.hermes-ses-canora.tls=true"
+      - "traefik.http.routers.hermes-ses-canora.tls.certresolver=${TRAEFIK_RESOLVER:-letsencrypt}"
+      - "traefik.http.routers.hermes-ses-canora.middlewares=hermes-ses-strip,hermes-ses-rl"
+      - "traefik.http.middlewares.hermes-ses-strip.stripprefix.prefixes=/canora"
+      # Kaba kuvvet denemelerine karşı hız sınırı (token zaten 48 karakter rastgele)
+      - "traefik.http.middlewares.hermes-ses-rl.ratelimit.average=30"
+      - "traefik.http.middlewares.hermes-ses-rl.ratelimit.burst=60"
+      - "traefik.http.services.hermes-ses-canora.loadbalancer.server.port=8000"
+
+  # --- Sadece Traefik OLMAYAN sunucularda (setup.sh otomatik açar) ---
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    restart: unless-stopped
+    ports:
+      - "80:80"     # sadece Let's Encrypt sertifika doğrulaması için
+      - "443:443"
+    environment:
+      - TTS_DOMAIN=${TTS_DOMAIN}
+      - TTS_TOKEN=${TTS_TOKEN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  edge:
+    image: travisvn/openai-edge-tts:latest
+    profiles: ["edge"]
+    restart: unless-stopped
+    environment:
+      - API_KEY=${TTS_TOKEN}
+      - REQUIRE_API_KEY=True
+      - PORT=5050
+      - DEFAULT_VOICE=tr-TR-EmelNeural
+      - DEFAULT_LANGUAGE=tr-TR
+    expose:
+      - "5050"
+
+  piper:
+    image: ghcr.io/matatonic/openedai-speech-min
+    profiles: ["piper"]
+    restart: unless-stopped
+    env_file: speech.env
+    expose:
+      - "8000"
+    volumes:
+      - ./voices:/app/voices
+      - ./config:/app/config
+
+volumes:
+  caddy_data:
+  caddy_config:

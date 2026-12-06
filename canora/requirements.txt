@@ -1,0 +1,8 @@
+kokoro
+soundfile
+huggingface_hub
+numpy
+fastapi
+uvicorn
+pydantic
+lameenc
