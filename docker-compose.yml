@@ -1,4 +1,4 @@
-# Hermes ses kapısı (TR Dublaj seslendirme; ileride dikte) — Hermes VPS'ine eklenir. Hermes'ten ayrı bir Docker projesidir.
+# Hermes ses kapısı (TR Dublaj seslendirme + Türkçe radyoloji dikte) — Hermes VPS'ine eklenir. Hermes'ten ayrı bir Docker projesidir.
 #
 # İki çalışma şekli var; setup.sh hangisi olduğunu KENDİSİ algılar:
 #   - Sunucuda Traefik varsa (Hostinger Docker şablonları): Canora mevcut Traefik'e
@@ -44,6 +44,47 @@ services:
       - "traefik.http.middlewares.hermes-ses-rl.ratelimit.burst=60"
       - "traefik.http.services.hermes-ses-canora.loadbalancer.server.port=8000"
 
+  # Türkçe radyoloji dikte (faster-whisper). Canora ile aynı korumalar: sadece kullanırken
+  # bellekte, düşük işlemci önceliği, bellek biterse önce bu kapanır, Hermes'e dokunulmaz.
+  dikte:
+    build:
+      context: ./dikte
+      args:
+        DIKTE_MODEL: ${DIKTE_MODEL:-large-v3-turbo}
+    image: hermes-dikte:local
+    profiles: ["dikte"]
+    restart: unless-stopped
+    environment:
+      - TTS_TOKEN=${TTS_TOKEN}
+      - DIKTE_THREADS=${DIKTE_THREADS:-2}
+      - DIKTE_BEAM=${DIKTE_BEAM:-5}
+      - DIKTE_IDLE_MIN=${DIKTE_IDLE_MIN:-10}
+    expose:
+      - "8000"
+    volumes:
+      - dikte_data:/data      # sadece terim düzeltme listesi; ses ve metin saklanmaz
+    cpu_shares: 256
+    oom_score_adj: 900
+    deploy:
+      resources:
+        limits:
+          cpus: "${DIKTE_CPUS:-2.0}"
+          memory: 3g
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.hermes-ses-dikte.rule=Host(`${TTS_DOMAIN}`) && PathPrefix(`/dikte`)"
+      - "traefik.http.routers.hermes-ses-dikte.entrypoints=${TRAEFIK_ENTRY:-websecure}"
+      - "traefik.http.routers.hermes-ses-dikte.tls=true"
+      - "traefik.http.routers.hermes-ses-dikte.tls.certresolver=${TRAEFIK_RESOLVER:-letsencrypt}"
+      - "traefik.http.routers.hermes-ses-dikte.middlewares=hermes-ses-dikte-slash,hermes-ses-dikte-strip,hermes-ses-dikte-rl"
+      # /dikte -> /dikte/ (sayfanın göreli adresleri doğru çalışsın)
+      - "traefik.http.middlewares.hermes-ses-dikte-slash.redirectregex.regex=^(https?://[^/]+/dikte)$$"
+      - "traefik.http.middlewares.hermes-ses-dikte-slash.redirectregex.replacement=$${1}/"
+      - "traefik.http.middlewares.hermes-ses-dikte-strip.stripprefix.prefixes=/dikte"
+      - "traefik.http.middlewares.hermes-ses-dikte-rl.ratelimit.average=30"
+      - "traefik.http.middlewares.hermes-ses-dikte-rl.ratelimit.burst=60"
+      - "traefik.http.services.hermes-ses-dikte.loadbalancer.server.port=8000"
+
   # --- Sadece Traefik OLMAYAN sunucularda (setup.sh otomatik açar) ---
   caddy:
     image: caddy:2-alpine
@@ -87,3 +128,4 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  dikte_data:

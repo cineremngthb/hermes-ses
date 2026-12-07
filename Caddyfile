@@ -12,6 +12,12 @@
 			-Server
 		}
 
+		# Dikte sayfası tarayıcıda açılır (başlık taşıyamaz); dikte servisi token'ı kendisi kontrol eder
+		redir /dikte /dikte/ 308
+		handle_path /dikte/* {
+			reverse_proxy dikte:8000
+		}
+
 		# Tarayıcının ön kontrol isteği: token istemeden 204 dön
 		@preflight method OPTIONS
 		respond @preflight 204

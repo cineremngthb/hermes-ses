@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Dikte</title>
+<style>
+  :root { --bg:#14161b; --card:#1f232b; --line:#323844; --tx:#eef0f3; --mut:#9aa3b2; --acc:#e2574c; --ok:#3fb27f; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--tx); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 12px; }
+  header { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  .pill { font-size:12px; padding:3px 9px; border-radius:99px; background:var(--card); color:var(--mut); border:1px solid var(--line); }
+  .pill.ok { color:var(--ok); border-color:#2d6b52; }
+  textarea { width:100%; min-height:42vh; resize:vertical; background:#fff; color:#111; border:0; border-radius:12px; padding:14px; font:17px/1.6 Georgia,"Times New Roman",serif; }
+  .bar { display:flex; gap:8px; align-items:center; margin:10px 0; flex-wrap:wrap; }
+  button { background:var(--card); color:var(--tx); border:1px solid var(--line); border-radius:10px; padding:10px 14px; font-size:15px; cursor:pointer; }
+  button:disabled { opacity:.45; }
+  #mic { width:74px; height:74px; border-radius:50%; background:var(--acc); border:0; font-size:30px; flex:none; position:relative; }
+  #mic.on { background:#b3261e; box-shadow:0 0 0 6px rgba(226,87,76,.25); }
+  #lvl { position:absolute; left:12px; right:12px; bottom:9px; height:4px; border-radius:2px; background:rgba(255,255,255,.25); overflow:hidden; }
+  #lvl i { display:block; height:100%; width:0; background:#fff; }
+  #st { color:var(--mut); font-size:14px; flex:1; min-width:180px; }
+  details { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-top:10px; }
+  summary { cursor:pointer; font-weight:600; }
+  .row { display:flex; gap:8px; margin:8px 0; flex-wrap:wrap; }
+  input[type=text], input[type=password] { flex:1; min-width:120px; background:#11141a; color:var(--tx); border:1px solid var(--line); border-radius:8px; padding:9px; font-size:15px; }
+  #fixlist { list-style:none; padding:0; margin:8px 0 0; max-height:260px; overflow:auto; }
+  #fixlist li { display:flex; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--line); font-size:15px; }
+  #fixlist li span { flex:1; }
+  #fixlist li s { color:#e7958d; } #fixlist li b { color:#9fe0bf; font-weight:500; }
+  #fixlist li button { padding:3px 9px; }
+  .mut { color:var(--mut); font-size:13px; }
+  #setup { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>🎙️ Radyoloji dikte</h1><span id="model" class="pill">model uykuda</span></header>
+
+  <div id="setup" hidden>
+    <b>API anahtarı</b>
+    <div class="mut">Sunucudaki <code>TTS_TOKEN</code> (TR Dublaj'a girdiğin anahtarın aynısı). Sadece bu tarayıcıda saklanır.</div>
+    <div class="row"><input id="key" type="password" placeholder="anahtarı yapıştır" autocomplete="off"><button id="savekey">Kaydet</button></div>
+  </div>
+
+  <textarea id="txt" placeholder="Yazının gelmesini istediğin yere dokun, sonra 🎙️'a bas ve konuş. Durunca yazı gelir. (Bilgisayarda F9 ile de başlat/durdur.)" spellcheck="false"></textarea>
+
+  <div class="bar">
+    <button id="mic" title="Başlat / durdur (F9)">🎙️<span id="lvl"><i></i></span></button>
+    <div id="st">Hazır</div>
+  </div>
+  <div class="bar">
+    <button id="copy">📋 Kopyala</button>
+    <button id="undo" disabled>↶ Geri al</button>
+    <button id="clear">Temizle</button>
+    <button id="addsel" title="Metinde yanlış yazılan kelimeyi seç, sonra bu düğmeye bas">✎ Seçili kelimeyi düzelt</button>
+  </div>
+
+  <details id="fixbox">
+    <summary>Terim düzeltmeleri (<span id="fixn">0</span>)</summary>
+    <div class="mut">Model bir terimi hep yanlış yazıyorsa ekle; bundan sonra otomatik düzeltilir ve model o terimi daha iyi tanır. Tüm cihazlarında ortak.</div>
+    <div class="row"><input id="fw" type="text" placeholder="yanlış (ör. hipo dens)"><input id="fr" type="text" placeholder="doğru (ör. hipodens)"><button id="fadd">Ekle</button></div>
+    <ul id="fixlist"></ul>
+  </details>
+
+  <details>
+    <summary>Ayarlar ve gizlilik</summary>
+    <p class="mut">Ses kaydı sunucuda diske yazılmaz, yazıya çevrilince silinir; metin hiçbir yerde saklanmaz (bu sayfa da saklamaz). Hasta adı, TC, protokol no gibi kimlik bilgisi söyleme.</p>
+    <div class="row"><button id="logout">Bu cihazdan anahtarı sil</button><button id="sleep">Modeli şimdi uyut</button></div>
+    <div class="mut" id="speed"></div>
+  </details>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const BASE = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
+  const txt = $("txt"), st = $("st"), mic = $("mic"), lvl = $("lvl").firstChild;
+  let KEY = localStorage.getItem("dikteKey") || "";
+  let fixes = [];
+
+  // ---------- Sunucu ----------
+  async function api(path, opts = {}) {
+    const r = await fetch(BASE + path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + KEY } });
+    if (r.status === 401) { showSetup("Anahtar yanlış. Tekrar gir."); throw new Error("401"); }
+    return r;
+  }
+  function showSetup(msg) { $("setup").hidden = false; if (msg) st.textContent = msg; }
+  function fp(k) { return k.length + " karakter, " + k.slice(0, 4) + "…" + k.slice(-4); }
+  $("savekey").onclick = () => {
+    KEY = $("key").value.replace(/^\s*TTS_TOKEN=/, "").replace(/\s+/g, "");
+    if (!KEY) return;
+    localStorage.setItem("dikteKey", KEY); $("key").value = ""; $("setup").hidden = true;
+    st.textContent = "Anahtar kaydedildi (" + fp(KEY) + ")"; wake(); loadFixes();
+  };
+  $("logout").onclick = () => { localStorage.removeItem("dikteKey"); KEY = ""; showSetup("Anahtar silindi."); };
+
+  let readyPoll = null;
+  async function wake() {
+    if (!KEY) return;
+    try { await api("v1/warmup", { method: "POST" }); } catch (e) { return; }
+    clearInterval(readyPoll);
+    const t0 = Date.now();
+    readyPoll = setInterval(async () => {
+      try {
+        const h = await (await fetch(BASE + "health")).json();
+        $("model").textContent = h.ready ? "model hazır" : h.loading ? "model uyanıyor…" : "model uykuda";
+        $("model").className = "pill" + (h.ready ? " ok" : "");
+        if (h.speed_x) $("speed").textContent = "Ortalama hız: sesin " + h.speed_x + " katı hızında çevriliyor (" + h.count + " parça).";
+        if (h.ready || Date.now() - t0 > 120000) clearInterval(readyPoll);
+      } catch (e) {}
+    }, 1500);
+  }
+  $("sleep").onclick = async () => { try { await api("v1/sleep", { method: "POST" }); $("model").textContent = "model uykuda"; $("model").className = "pill"; } catch (e) {} };
+
+  // ---------- Düzeltmeler ----------
+  function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+  const trLower = (s) => s.replace(/İ/g, "i").replace(/I/g, "ı").toLowerCase();
+  function trPat(w) { return [...w].map(ch => "iİ".includes(ch) ? "[iİ]" : "ıI".includes(ch) ? "[ıI]" : ch === " " ? "\\s+" : esc(ch)).join(""); }
+  function applyFixes(text) { // sunucuyla aynı kural: tek geçiş, uzun ifade önce, Türkçe İ/ı duyarlı
+    const rules = fixes.filter(f => f.wrong.trim()).sort((a, b) => b.wrong.length - a.wrong.length);
+    if (!rules.length) return text;
+    const re = new RegExp("(?<![\\p{L}\\p{N}_])(?:" + rules.map((r, i) => "(?<g" + i + ">" + trPat(r.wrong.trim()) + ")").join("|") + ")(?![\\p{L}\\p{N}_])", "giu");
+    return text.replace(re, (...a) => { const g = a[a.length - 1]; for (const k in g) if (g[k] !== undefined) return rules[+k.slice(1)].right; return a[0]; })
+               .replace(/[ \t]{2,}/g, " ");
+  }
+  function renderFixes() {
+    $("fixn").textContent = fixes.length;
+    const ul = $("fixlist"); ul.innerHTML = "";
+    fixes.forEach((f, i) => {
+      const li = document.createElement("li");
+      const sp = document.createElement("span");
+      const a = document.createElement("s"); a.textContent = f.wrong;
+      const b = document.createElement("b"); b.textContent = f.right || "(sil)";
+      sp.append(a, " → ", b);
+      const x = document.createElement("button"); x.textContent = "✕"; x.onclick = () => { fixes.splice(i, 1); saveFixes(); };
+      li.append(sp, x); ul.appendChild(li);
+    });
+  }
+  async function loadFixes() {
+    if (!KEY) return;
+    try { fixes = (await (await api("v1/fixes")).json()).items || []; renderFixes(); } catch (e) {}
+  }
+  async function saveFixes() {
+    renderFixes();
+    try { const r = await api("v1/fixes", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: fixes }) }); fixes = (await r.json()).items; renderFixes(); }
+    catch (e) { st.textContent = "Düzeltme kaydedilemedi"; }
+  }
+  function addFix(w, r) {
+    w = w.trim().replace(/\s+/g, " "); r = r.trim().replace(/\s+/g, " ");
+    if (!w || w === r) return;
+    fixes = fixes.filter(f => trLower(f.wrong) !== trLower(w)).concat([{ wrong: w, right: r }]);
+    const before = txt.value; txt.value = applyFixes(txt.value); if (before !== txt.value) pushUndo(before);
+    saveFixes();
+  }
+  $("fadd").onclick = () => { addFix($("fw").value, $("fr").value); $("fw").value = $("fr").value = ""; };
+  $("addsel").onclick = () => {
+    const sel = txt.value.slice(txt.selectionStart, txt.selectionEnd).trim();
+    $("fixbox").open = true;
+    if (sel) { $("fw").value = sel; $("fr").value = sel; $("fr").focus(); $("fr").select(); }
+    else { st.textContent = "Önce metinde yanlış yazılan kelimeyi seç."; $("fw").focus(); }
+  };
+
+  // ---------- Metin: imlecin olduğu yere ekle ----------
+  let insertAt = null, undoStack = [];
+  function pushUndo(v) { undoStack.push(v); if (undoStack.length > 30) undoStack.shift(); $("undo").disabled = false; }
+  $("undo").onclick = () => { if (undoStack.length) txt.value = undoStack.pop(); $("undo").disabled = !undoStack.length; insertAt = null; };
+  $("clear").onclick = () => { if (txt.value) pushUndo(txt.value); txt.value = ""; insertAt = 0; };
+  $("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(txt.value); st.textContent = "Kopyalandı ✓"; }
+    catch (e) { txt.select(); document.execCommand("copy"); st.textContent = "Kopyalandı ✓"; }
+  };
+  // Dikte sürerken metinde başka bir yere dokunursan sonraki cümleler oraya yazılır
+  ["click", "keyup"].forEach(ev => txt.addEventListener(ev, () => { if (recording) insertAt = txt.selectionStart; }));
+  function insertText(t) {
+    if (!t) return;
+    const v = txt.value; let at = insertAt == null ? txt.selectionStart : insertAt; at = Math.min(at, v.length);
+    const prev = v.slice(0, at), next = v.slice(at);
+    let piece = t;
+    if (prev && !/[\s(\[]$/.test(prev) && !/^[.,;:!?)\]]/.test(piece)) piece = " " + piece;
+    if (/[.!?]\s*$/.test(prev) || !prev.trim()) piece = piece.replace(/^(\s*)(\p{Ll})/u, (m, s, c) => s + c.toLocaleUpperCase("tr")); // cümle başı büyük harf
+    if (next && !/^[\s.,;:!?)\]]/.test(next)) piece = piece + " ";
+    pushUndo(v);
+    txt.value = prev + piece + next;
+    insertAt = at + piece.length - (next && piece.endsWith(" ") ? 1 : 0);
+    if (document.activeElement === txt) txt.setSelectionRange(insertAt, insertAt);
+  }
+  function contextBefore() { const at = insertAt == null ? txt.selectionStart : insertAt; return txt.value.slice(Math.max(0, at - 200), at); }
+
+  // ---------- Kayıt: sessizlikte parça parça gönder ----------
+  let recording = false, stream = null, actx = null, an = null, rec = null, segStart = 0, lastVoice = 0, noise = 0.01, raf = 0, wakeLock = null;
+  const MIME = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4", ""].find(m => !m || (window.MediaRecorder && MediaRecorder.isTypeSupported(m)));
+  let seq = 0, nextOut = 0; const results = new Map(); let queue = Promise.resolve(), pending = 0;
+
+  function newRecorder() {
+    const r = new MediaRecorder(stream, MIME ? { mimeType: MIME } : undefined);
+    const chunks = []; const my = { r, speech: false, n: -1 };
+    r.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    r.onstop = () => { if (my.speech) send(new Blob(chunks, { type: r.mimeType || MIME || "audio/webm" })); };
+    r.start(); segStart = performance.now();
+    return my;
+  }
+  function rotate() { // önce yenisini başlat, sonra eskisini kapat: arada kayıp olmaz
+    const old = rec; rec = newRecorder(); try { old.r.stop(); } catch (e) {}
+  }
+  function tick() {
+    if (!recording) return;
+    const buf = new Float32Array(an.fftSize); an.getFloatTimeDomainData(buf);
+    let s = 0; for (const x of buf) s += x * x; const rms = Math.sqrt(s / buf.length);
+    if (rms < noise * 2) noise = noise * 0.98 + rms * 0.02; // arka plan gürültüsünü öğren
+    const thr = Math.max(0.012, noise * 3), now = performance.now();
+    lvl.style.width = Math.min(100, rms / 0.15 * 100) + "%";
+    if (rms > thr) { lastVoice = now; if (!rec.speech) rec.speech = true; }
+    const segLen = now - segStart;
+    // Konuşma bitti (0,7 sn sessizlik) ya da parça çok uzadı (25 sn): parçayı gönder
+    if (rec.speech && ((now - lastVoice > 700 && segLen > 1200) || segLen > 25000)) rotate();
+    else if (!rec.speech && segLen > 30000) rotate(); // uzun sessizlik: boş parçayı at
+    raf = requestAnimationFrame(tick);
+  }
+  async function start() {
+    if (!KEY) { showSetup("Önce API anahtarını gir."); return; }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch (e) { st.textContent = "Mikrofon izni verilmedi: " + e.name; return; }
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    an = actx.createAnalyser(); an.fftSize = 2048; actx.createMediaStreamSource(stream).connect(an);
+    recording = true; mic.classList.add("on"); insertAt = txt.selectionStart; lastVoice = performance.now();
+    rec = newRecorder(); tick(); wake();
+    try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
+    st.textContent = "Dinliyorum… (durunca yazı gelir)";
+  }
+  function stop() {
+    if (!recording) return;
+    recording = false; cancelAnimationFrame(raf); mic.classList.remove("on"); lvl.style.width = "0";
+    try { rec.r.stop(); } catch (e) {}
+    setTimeout(() => { stream.getTracks().forEach(t => t.stop()); try { actx.close(); } catch (e) {} }, 300);
+    try { wakeLock && wakeLock.release(); } catch (e) {}
+    status();
+  }
+  mic.onclick = () => recording ? stop() : start();
+  document.addEventListener("keydown", (e) => { if (e.key === "F9") { e.preventDefault(); recording ? stop() : start(); } });
+
+  function status(extra) {
+    if (extra) { st.textContent = extra; return; }
+    st.textContent = recording ? (pending ? "Dinliyorum… · " + pending + " parça çevriliyor" : "Dinliyorum… (durunca yazı gelir)")
+                               : (pending ? pending + " parça çevriliyor…" : "Hazır");
+  }
+  function send(blob) {
+    const n = seq++; const ctx = contextBefore(); pending++; status();
+    queue = queue.then(async () => {
+      let out = "", err = "";
+      for (let attempt = 0; attempt < 40; attempt++) {
+        try {
+          const fd = new FormData(); fd.append("audio", blob, "parca"); fd.append("context", ctx);
+          const r = await api("v1/transcribe", { method: "POST", body: fd });
+          if (r.status === 503) { status("Model uyanıyor, birkaç saniye…"); await new Promise(res => setTimeout(res, 2000)); continue; }
+          const j = await r.json();
+          if (!r.ok) { err = j.detail || ("HTTP " + r.status); break; }
+          out = j.text || ""; // düzeltmeler sunucuda uygulandı
+          if (j.audio_sec && j.proc_sec) $("speed").textContent = "Son parça: " + j.audio_sec + " sn ses, " + j.proc_sec + " sn'de çevrildi.";
+          break;
+        } catch (e) {
+          if (String(e.message) === "401") break;
+          err = "bağlantı"; await new Promise(res => setTimeout(res, 1500 * (attempt + 1)));
+          if (attempt >= 3) break;
+        }
+      }
+      results.set(n, out);
+      if (err && !out) status("Bir parça çevrilemedi (" + err + ")");
+      while (results.has(nextOut)) { insertText(results.get(nextOut)); results.delete(nextOut); nextOut++; }
+      pending--; if (!err) status();
+    });
+  }
+
+  // ---------- Açılış ----------
+  if (!KEY) showSetup(); else { wake(); loadFixes(); }
+  if (!window.MediaRecorder) st.textContent = "Bu tarayıcı ses kaydını desteklemiyor.";
+})();
+</script>
+</body>
+</html>

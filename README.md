@@ -1,7 +1,9 @@
 # hermes-ses — Hermes için ses kapısı
 
-Şu an: TR Dublaj eklentisi için doğal Türkçe seslendirme (Canora: Elif, Emre).
-İleride: radyoloji raporu dikte servisi aynı HTTPS kapısı ve korumalarla buraya eklenecek.
+- **canora**: TR Dublaj eklentisi için doğal Türkçe seslendirme (Elif, Emre)
+- **dikte**: Türkçe radyoloji raporu dikte (faster-whisper large-v3-turbo), telefondan ve bilgisayardan tarayıcıyla
+
+İkisi de aynı HTTPS kapısını, aynı anahtarı ve aynı korumaları kullanır; ikisi de sadece kullanılırken bellekte durur.
 
 ## Ne yapar
 
@@ -106,10 +108,43 @@ ver ve mevcut proxy'ne ekle: `/canora/*` → `127.0.0.1:8001` (önek silinerek),
 token kontrolü, CORS başlıkları (`Access-Control-Allow-Origin: *`,
 `Allow-Headers: Authorization, Content-Type`, OPTIONS için 204).
 
+## Dikte (Türkçe radyoloji)
+
+```bash
+cd ~/hermes-ses && git pull && ./setup.sh dikte
+```
+
+İlk derleme 10–25 dk: konuşma tanıma modeli (~1.6 GB) indirilir ve **derleme sırasında Türkçe
+örnek bir sesle gerçekten test edilir**. Sonunda sunucunun gerçek hızı ölçülüp yazılır.
+
+Sayfa: `https://<adres>/dikte/` — telefonda ve bilgisayarda tarayıcıdan açılır, kurulum yok.
+Anahtar: TR Dublaj'a girdiğin anahtarın aynısı (sadece o tarayıcıda saklanır).
+
+- Metinde yazının gelmesini istediğin yere dokun → 🎙️ (bilgisayarda **F9**) → konuş.
+  Her durduğunda o cümle sunucuya gider; sen konuşmaya devam ederken önceki cümle yazıya
+  çevrilir. Yazı imlecin olduğu yere eklenir; dikte sürerken başka yere dokunursan oraya geçer.
+- **Terim düzeltmeleri:** yanlış yazılan kelimeyi seç → "Seçili kelimeyi düzelt" → doğrusunu yaz.
+  Hem o an metinde düzeltilir hem bundan sonra otomatik düzeltilir; doğru terim ayrıca modele
+  ipucu olarak verilir, böylece model onu daha iyi tanır. Liste sunucuda tutulur, tüm
+  cihazlarında ortak. Türkçe İ/ı ayrımına duyarlı, "sağ böbrek" gibi çok kelimeli de olur.
+- Model: `large-v3-turbo`, int8, beam 5 (doğruluk öncelikli). Hız ölçümü: `./dikte-hiz-testi.sh`
+- Daha hızlı istersen `.env`'ye `DIKTE_BEAM=1` (biraz daha az doğru) ekleyip
+  `docker compose --profile dikte up -d` yap.
+
+**Gizlilik:** ses kaydı diske yazılmaz (geçici dosya, çeviri bitince silinir), metin hiçbir
+yerde saklanmaz, hiçbir dış servise gitmez. Saklanan tek şey düzeltme listesi. Yine de
+hasta adı, TC, protokol numarası gibi kimlik bilgisi söyleme; hastanede kullanmadan önce
+kurumunun kurallarına bak.
+
+**Kaynak:** model sadece dikte yaparken bellekte (~1.5–2 GB), 10 dk kullanılmazsa atılır.
+Canora ile aynı korumalar: düşük işlemci önceliği (`cpu_shares: 256`), bellek biterse önce
+dikte kapanır (`oom_score_adj: 900`), Hermes'e dokunulmaz.
+
 ## Güncelleme
 
 ```bash
 cd ~/hermes-ses && git pull && docker compose --profile canora up -d --build
+cd ~/hermes-ses && git pull && docker compose --profile dikte up -d --build   # dikte
 ```
 
 ## Bakım
