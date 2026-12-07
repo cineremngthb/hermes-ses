@@ -130,7 +130,26 @@ def encode(audio: np.ndarray, fmt: str) -> tuple[bytes, str]:
     return buf.getvalue(), "audio/wav"
 
 
+START = time.time()
+
+
+def rss_mb() -> int:
+    try:
+        for line in open("/proc/self/status"):
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) // 1024
+    except Exception:
+        pass
+    return -1
+
+
+def log(msg: str):
+    # Çökme/yeniden yükleme sebebini 'docker logs' ile görebilmek için kısa olay kaydı
+    print(f"[canora] {time.strftime('%H:%M:%S')} {msg} | bellek={rss_mb()} MB", flush=True)
+
+
 class State:
+    synths: int = 0
     engine: Optional[Engine] = None
     error: Optional[str] = None
     error_at: float = 0.0
@@ -143,6 +162,8 @@ class State:
 
 
 def _load():
+    t0 = time.time()
+    log("model yükleniyor")
     try:
         eng = Engine()
         # Isınma: modelin ilk çalışması tek seferlik ek süre ister (VPS'te ölçüldü).
@@ -155,9 +176,11 @@ def _load():
             State.engine = eng
             State.error = None
             State.last_used = time.time()
+        log(f"model hazır ({time.time() - t0:.1f} sn)")
     except Exception as e:  # yükleme hatası /health'te görünsün
         State.error = f"{type(e).__name__}: {e}"
         State.error_at = time.time()
+        log("model YÜKLENEMEDİ: " + State.error)
     finally:
         State.loading = False
 
@@ -214,6 +237,7 @@ def unload_if_idle(now: Optional[float] = None, force: bool = False) -> bool:
             State.engine = None
     del eng
     _release_memory()
+    log("model bellekten atıldı (boşta)" if not force else "model bellekten atıldı (uyut isteği)")
     return True
 
 
@@ -270,7 +294,8 @@ async def health():
     if State.error:
         return JSONResponse({"ready": False, "loading": False, "error": State.error}, status_code=500)
     return {"ready": State.engine is not None, "loading": State.loading, "libs_ready": State.libs_ready,
-            "idle_unload_min": IDLE_MIN, "voices": list(VOICES)}
+            "idle_unload_min": IDLE_MIN, "voices": list(VOICES),
+            "memory_mb": rss_mb(), "uptime_min": round((time.time() - START) / 60, 1), "synths": State.synths}
 
 
 @app.post("/v1/warmup")
@@ -323,6 +348,13 @@ async def speech(req: SpeechRequest, authorization: Optional[str] = Header(None)
             audio = await asyncio.to_thread(engine.synth, text, voice, float(req.speed))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        State.synths += 1
+        # Uzun izlemede bellek parçalanıp şişmesin: arada bir boş belleği sisteme geri ver
+        mem = rss_mb()
+        if State.synths % 20 == 0 or mem > 1500:
+            await asyncio.to_thread(_release_memory)
+            if mem > 1500:
+                log(f"bellek yüksekti ({mem} MB), boşaltıldı; metin {len(text)} karakter")
     data, mime = encode(audio, fmt)
     if CACHE_MAX:
         State.cache[key] = (data, mime)

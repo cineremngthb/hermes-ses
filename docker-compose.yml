@@ -17,6 +17,8 @@ services:
       - TTS_TOKEN=${TTS_TOKEN}
       - CANORA_THREADS=${CANORA_THREADS:-2}
       - CANORA_CONCURRENCY=1
+      - MALLOC_ARENA_MAX=2        # uzun izlemede bellek parçalanmasını azaltır
+      - PYTHONFAULTHANDLER=1      # sessiz çökmede hatanın yerini kayda yazar
     expose:
       - "8000"
     # Hermes'in diğer işlerini korumak için:
