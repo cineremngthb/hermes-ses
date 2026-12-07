@@ -23,8 +23,8 @@ COPY static ./static
 # Derleme sırasında gerçek dikte testi: model ya da ses çözücü çalışmazsa imaj HİÇ oluşmaz.
 RUN python smoke_test.py
 
-# /models root'a ait kalır (sadece okunur; 1.6 GB'lık katmanı chown ile kopyalamamak için)
-RUN useradd -r -u 10001 app && mkdir -p /data && chown -R app:app /app /data && chmod -R a+rX /models
+# /models root'a ait kalır, herkes okuyabilir (izin değiştirmek 1.6 GB'lık katmanı kopyalardı)
+RUN useradd -r -u 10001 app && mkdir -p /data && chown -R app:app /app /data
 USER app
 ENV HF_HUB_OFFLINE=1
 
