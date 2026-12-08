@@ -140,6 +140,25 @@ kurumunun kurallarına bak.
 Canora ile aynı korumalar: düşük işlemci önceliği (`cpu_shares: 256`), bellek biterse önce
 dikte kapanır (`oom_score_adj: 900`), Hermes'e dokunulmaz.
 
+## Mac mini (Apple Silicon) — hızlı ses ve dikte
+
+VPS'in 2 çekirdeği Elif'i ancak gerçek zamanın ~1.3 katı hızda üretiyor; Mac mini çok daha hızlı.
+Mac'te tek servis çalışır (`mac/gateway.py`): `/canora` (Elif/Emre) ve `/dikte` (MLX Whisper).
+VPS'e hiçbir yük eklenmez: eklenti ve dikte sayfası **önce Mac'i dener, Mac kapalıysa VPS'e geçer**.
+
+```bash
+# Mac'te Terminal:
+git clone https://github.com/cineremngthb/hermes-ses ~/hermes-ses
+cd ~/hermes-ses && ./mac/kur.sh       # araçlar, modeller, otomatik başlatma, hız testi
+./mac/yayinla.sh                      # Tailscale Funnel: https://<mac>.ts.net adresi
+```
+
+- Anahtar: kur.sh VPS'teki anahtarı sorar (aynı anahtar = eklentide tek anahtar).
+- Eklenti → ⚙ Ayarlar → **Mac adresi**; dikte sayfası → Ayarlar → **Mac adresi**.
+- Servis Mac açılınca kendiliğinden başlar (launchd), kayıt: `~/Library/Logs/hermes-ses.log`.
+- Güncelleme: `cd ~/hermes-ses && git pull && ./mac/kur.sh`
+- Modeller sadece kullanılırken bellekte (30 dk boşta kalınca atılır).
+
 ## Güncelleme
 
 ```bash

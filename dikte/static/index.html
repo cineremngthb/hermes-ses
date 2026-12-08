@@ -39,7 +39,7 @@
 </head>
 <body>
 <div class="wrap">
-  <header><h1>🎙️ Radyoloji dikte</h1><span id="model" class="pill">model uykuda</span></header>
+  <header><h1>🎙️ Radyoloji dikte</h1><span id="where" class="pill">—</span><span id="model" class="pill">model uykuda</span></header>
 
   <div id="setup" hidden>
     <b>API anahtarı</b>
@@ -70,6 +70,8 @@
   <details>
     <summary>Ayarlar ve gizlilik</summary>
     <p class="mut">Ses kaydı sunucuda diske yazılmaz, yazıya çevrilince silinir; metin hiçbir yerde saklanmaz (bu sayfa da saklamaz). Hasta adı, TC, protokol no gibi kimlik bilgisi söyleme.</p>
+    <div class="mut">Mac adresi (varsa): önce Mac kullanılır, kapalıysa bu sunucu.</div>
+    <div class="row"><input id="macurl" type="text" placeholder="https://….ts.net" autocomplete="off"><button id="savemac">Kaydet</button></div>
     <div class="row"><button id="logout">Bu cihazdan anahtarı sil</button><button id="sleep">Modeli şimdi uyut</button></div>
     <div class="mut" id="speed"></div>
   </details>
@@ -84,11 +86,53 @@
   let fixes = [];
 
   // ---------- Sunucu ----------
-  async function api(path, opts = {}) {
-    const r = await fetch(BASE + path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + KEY } });
-    if (r.status === 401) { showSetup("Anahtar yanlış. Tekrar gir."); throw new Error("401"); }
-    return r;
+  // ---- Ana sunucu (Mac) + yedek (bu sayfanın sunucusu) ----
+  let MAC = localStorage.getItem("dikteMac") || "", macDownUntil = 0, where = "";
+  function bases() {
+    const self = location.origin + BASE;
+    const mac = MAC ? MAC.replace(/\/+$/, "") + "/dikte/" : "";
+    if (!mac || mac === self) return [[self, location.hostname.endsWith(".ts.net") ? "Mac" : "VPS"]];
+    return Date.now() < macDownUntil ? [[self, "VPS"], [mac, "Mac"]] : [[mac, "Mac"], [self, "VPS"]];
   }
+  async function fetchT(url, opts, ms) {
+    const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
+    try { return await fetch(url, { ...opts, signal: c.signal }); } finally { clearTimeout(t); }
+  }
+  async function api(path, opts = {}) {
+    const list = bases(); let lastErr;
+    for (let i = 0; i < list.length; i++) {
+      const [b, name] = list[i];
+      try {
+        const r = await fetchT(b + path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + KEY } }, list.length > 1 && i === 0 ? 15000 : 90000);
+        if ((r.status === 502 || r.status === 504) && i < list.length - 1) throw new Error("ulaşılamadı " + r.status);
+        if (r.status === 401) { showSetup("Anahtar yanlış (" + name + "). Tekrar gir."); throw Object.assign(new Error("401"), { auth: true }); }
+        if (name === "Mac") macDownUntil = 0;
+        if (where !== name) { where = name; $("where").textContent = name; }
+        return r;
+      } catch (e) {
+        if (e.auth) throw e;
+        lastErr = e; if (name === "Mac") macDownUntil = Date.now() + 60000;
+      }
+    }
+    throw lastErr || new Error("bağlantı");
+  }
+  async function apiAll(path, opts) { // düzeltme listesi her iki sunucuya da yazılır (ikisinde de aynı kalsın)
+    let out = null;
+    for (const [b] of bases()) {
+      try { const r = await fetchT(b + path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + KEY } }, 15000); if (r.ok && !out) out = r; } catch (e) {}
+    }
+    if (!out) throw new Error("kaydedilemedi");
+    return out;
+  }
+  $("macurl").value = MAC;
+  $("savemac").onclick = () => {
+    let v = $("macurl").value.replace(/\s+/g, "").replace(/\/+$/, "");
+    if (v && !/^https?:\/\//i.test(v)) v = "https://" + v;
+    MAC = v; $("macurl").value = v; macDownUntil = 0;
+    v ? localStorage.setItem("dikteMac", v) : localStorage.removeItem("dikteMac");
+    st.textContent = v ? "Mac adresi kaydedildi: önce Mac kullanılacak." : "Mac adresi silindi.";
+    wake(); if (v) saveFixes();
+  };
   function showSetup(msg) { $("setup").hidden = false; if (msg) st.textContent = msg; }
   function fp(k) { return k.length + " karakter, " + k.slice(0, 4) + "…" + k.slice(-4); }
   $("savekey").onclick = () => {
@@ -102,12 +146,12 @@
   let readyPoll = null;
   async function wake() {
     if (!KEY) return;
-    try { await api("v1/warmup", { method: "POST" }); } catch (e) { return; }
+    for (const [b] of bases()) fetchT(b + "v1/warmup", { method: "POST", headers: { Authorization: "Bearer " + KEY } }, 15000).catch(() => {});
     clearInterval(readyPoll);
     const t0 = Date.now();
     readyPoll = setInterval(async () => {
       try {
-        const h = await (await fetch(BASE + "health")).json();
+        const h = await (await api("health")).json();
         $("model").textContent = h.ready ? "model hazır" : h.loading ? "model uyanıyor…" : "model uykuda";
         $("model").className = "pill" + (h.ready ? " ok" : "");
         if (h.speed_x) $("speed").textContent = "Ortalama hız: sesin " + h.speed_x + " katı hızında çevriliyor (" + h.count + " parça).";
@@ -147,7 +191,7 @@
   }
   async function saveFixes() {
     renderFixes();
-    try { const r = await api("v1/fixes", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: fixes }) }); fixes = (await r.json()).items; renderFixes(); }
+    try { const r = await apiAll("v1/fixes", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: fixes }) }); fixes = (await r.json()).items; renderFixes(); }
     catch (e) { st.textContent = "Düzeltme kaydedilemedi"; }
   }
   function addFix(w, r) {

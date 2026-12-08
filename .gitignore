@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 # Kurulum çıktısı token içerir
 kurulum.log
+mac/.env
+mac/.venv/
+mac/data/
+mac/hf/

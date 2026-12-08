@@ -22,7 +22,10 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-MODEL = os.environ.get("DIKTE_MODEL", "large-v3-turbo")
+# faster = VPS (CTranslate2, işlemci); mlx = Apple Silicon Mac (MLX, çok daha hızlı)
+BACKEND = os.environ.get("DIKTE_BACKEND", "faster")
+MLX_MODEL = os.environ.get("DIKTE_MLX_MODEL", "mlx-community/whisper-large-v3-turbo")
+MODEL = os.environ.get("DIKTE_MODEL", "large-v3-turbo") if BACKEND != "mlx" else MLX_MODEL
 MODEL_DIR = os.environ.get("DIKTE_MODEL_DIR", "/models")
 THREADS = max(1, int(os.environ.get("DIKTE_THREADS", "2")))
 BEAM = max(1, int(os.environ.get("DIKTE_BEAM", "5")))           # 5 = daha doğru, 1 = daha hızlı
@@ -140,8 +143,15 @@ def model_path() -> str:
 
 def _load():
     try:
-        from faster_whisper import WhisperModel
-        m = WhisperModel(model_path(), device="cpu", compute_type="int8", cpu_threads=THREADS, num_workers=1)
+        if BACKEND == "mlx":
+            import numpy as np
+            import mlx_whisper
+            # Isınma: modeli belleğe alır (mlx_whisper modeli kendi içinde önbellekte tutar)
+            mlx_whisper.transcribe(np.zeros(16000, dtype=np.float32), path_or_hf_repo=MLX_MODEL, language="tr", verbose=None)
+            m = {"mlx": MLX_MODEL}
+        else:
+            from faster_whisper import WhisperModel
+            m = WhisperModel(model_path(), device="cpu", compute_type="int8", cpu_threads=THREADS, num_workers=1)
         with State.gate:
             State.model = m
             State.error = None
@@ -180,6 +190,15 @@ def unload_if_idle(now: Optional[float] = None, force: bool = False) -> bool:
             if State.model is not m or not idle():
                 return False
             State.model = None
+    if BACKEND == "mlx":
+        try:
+            from mlx_whisper.transcribe import ModelHolder
+            import mlx.core as mx
+            ModelHolder.model = None
+            ModelHolder.model_path = None
+            mx.clear_cache() if hasattr(mx, "clear_cache") else mx.metal.clear_cache()
+        except Exception:
+            pass
     del m
     gc.collect()
     try:
@@ -202,6 +221,8 @@ def transcribe_file(path: str, prompt: str) -> tuple[str, float, float]:
     m = State.model
     if m is None:
         raise RuntimeError("model hazır değil")
+    if BACKEND == "mlx":
+        return _transcribe_mlx(path, prompt)
     with State.run_lock:
         t0 = time.time()
         segments, info = m.transcribe(
@@ -225,6 +246,27 @@ def transcribe_file(path: str, prompt: str) -> tuple[str, float, float]:
     return text, dur, took
 
 
+def _transcribe_mlx(path: str, prompt: str) -> tuple[str, float, float]:
+    import mlx_whisper
+    with State.run_lock:
+        t0 = time.time()
+        r = mlx_whisper.transcribe(
+            path, path_or_hf_repo=MLX_MODEL, language="tr", initial_prompt=prompt,
+            condition_on_previous_text=False, temperature=(0.0, 0.2, 0.4),
+            no_speech_threshold=0.6, verbose=None,
+        )
+        took = time.time() - t0
+    segs = r.get("segments") or []
+    # Sessiz kabul edilen parçaları at (uydurma cümleleri azaltır)
+    text = " ".join(s["text"].strip() for s in segs if s.get("no_speech_prob", 0) < 0.6) if segs else r.get("text", "")
+    dur = float(segs[-1]["end"]) if segs else 0.0
+    State.last_used = time.time()
+    State.stats["count"] += 1
+    State.stats["audio_sec"] += dur
+    State.stats["proc_sec"] += took
+    return text, dur, took
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     threading.Thread(target=_reaper, daemon=True).start()
@@ -234,6 +276,11 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Hermes dikte", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+# Dikte sayfası VPS'ten açılıp Mac'e de bağlanabilsin diye (anahtar yine zorunlu)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+                   allow_headers=["Authorization", "Content-Type"], max_age=86400)
 
 
 def _check_auth(authorization: Optional[str]):
@@ -252,7 +299,7 @@ async def health():
     if State.error:
         return JSONResponse({"ready": False, "loading": False, "error": State.error}, status_code=500)
     s = State.stats
-    return {"ready": State.model is not None, "loading": State.loading, "model": MODEL, "beam": BEAM,
+    return {"ready": State.model is not None, "loading": State.loading, "model": MODEL, "backend": BACKEND, "beam": BEAM,
             "idle_unload_min": IDLE_MIN, "count": s["count"],
             "speed_x": round(s["audio_sec"] / s["proc_sec"], 2) if s["proc_sec"] else None}
 
