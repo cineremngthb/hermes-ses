@@ -2,7 +2,7 @@
 import sys
 import server
 
-engine = server.Engine()
+engine = server.make_engine()
 for voice in server.VOICES:
     audio = engine.synth("Merhaba, bu bir ses testidir.", voice, 1.0)
     data, mime = server.encode(audio, "mp3")

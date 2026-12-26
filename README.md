@@ -143,7 +143,12 @@ dikte kapanır (`oom_score_adj: 900`), Hermes'e dokunulmaz.
 ## Mac mini (Apple Silicon) — hızlı ses ve dikte
 
 VPS'in 2 çekirdeği Elif'i ancak gerçek zamanın ~1.3 katı hızda üretiyor; Mac mini çok daha hızlı.
-Mac'te tek servis çalışır (`mac/gateway.py`): `/canora` (Elif/Emre) ve `/dikte` (MLX Whisper).
+Mac'te tek servis çalışır (`mac/gateway.py`): `/canora` (ses) ve `/dikte` (MLX Whisper).
+
+**Ses motoru Mac'te yazgı** (erkamk/yazgi-tts-1, Apache 2.0): Canora'dan daha doğal. Eklenti değişmez:
+eklentide **Elif** seçince yazgı kadın sesi (`female-01`), **Emre** seçince yazgı erkek sesi (`male-01`)
+çalışır. Başka bir yazgı sesi seçmek için: `YAZGI_KADIN=female-02 ./mac/kur.sh` (erkek için `YAZGI_ERKEK`). VPS'te motor Canora kalır; Mac kapalıysa eklenti
+VPS'e geçer ve Canora'nın Elif/Emre sesleri çalışır. Mac'te Canora'ya dönmek: `TTS_MOTOR=canora ./mac/kur.sh`.
 VPS'e hiçbir yük eklenmez: eklenti ve dikte sayfası **önce Mac'i dener, Mac kapalıysa VPS'e geçer**.
 
 ```bash

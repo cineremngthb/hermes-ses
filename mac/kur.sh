@@ -1,6 +1,7 @@
 #!/bin/bash
-# Mac mini (Apple Silicon) kurulumu: Elif/Emre sesi + Türkçe dikte, tek servis, Mac açılınca kendiliğinden başlar.
+# Mac mini (Apple Silicon) kurulumu: Türkçe ses + Türkçe dikte, tek servis, Mac açılınca kendiliğinden başlar.
 # Kullanım (Terminal'de):  cd ~/hermes-ses && ./mac/kur.sh
+# Ses motoru: varsayılan yazgı (kadın female-01, erkek male-01). Canora için:  TTS_MOTOR=canora ./mac/kur.sh
 # Tekrar çalıştırmak güvenlidir (güncelleme için de aynı komut).
 # Not: macOS'un bash'i eski (3.2); bu betik ona göre yazıldı.
 
@@ -12,6 +13,8 @@ PORT=8100
 LABEL="com.hermes.ses"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/hermes-ses.log"
+MOTOR="${TTS_MOTOR:-yazgi}"
+YAZGI_WHL="https://huggingface.co/erkamk/yazgi-tts-1/resolve/main/dist/yazgi_tts-0.1.0-py3-none-any.whl"
 
 dur() { echo; echo "DUR: $*"; echo "Hiçbir şey bozulmadı. Bu mesajı Claude'a gönder."; exit 1; }
 adim() { echo; echo "==> $*"; }
@@ -43,6 +46,9 @@ adim "Python paketleri (ilk seferde 5-10 dk)"
 pip install -q --upgrade pip
 pip install -q torch kokoro soundfile huggingface_hub numpy fastapi uvicorn pydantic lameenc \
   mlx-whisper python-multipart || dur "pip install başarısız oldu."
+if [ "$MOTOR" = "yazgi" ]; then
+  pip install -q "yazgi-tts[hub] @ $YAZGI_WHL" || dur "yazgı paketi kurulamadı."
+fi
 
 # ---------- 3) Anahtar (VPS ile aynı olsun: eklentiye tek anahtar) ----------
 adim "API anahtarı"
@@ -66,8 +72,11 @@ TOK="$(sed -n 's/^TTS_TOKEN=//p' "$MAC/.env")"
 echo "Anahtar: ${#TOK} karakter, ${TOK:0:4}…${TOK: -4}"
 
 # ---------- 4) Modeller (bir kere indirilir, sonra internet gerekmez) ----------
-adim "Modeller indiriliyor (Elif/Emre ~350 MB, dikte ~1.6 GB)"
+adim "Modeller indiriliyor (ses ~350 MB, dikte ~1.6 GB)"
 export HF_HOME="$MAC/hf"
+if [ "$MOTOR" = "yazgi" ]; then
+  python -c "from yazgi_tts import YazgiTTS; YazgiTTS(); print('yazgı modeli hazır')" || dur "yazgı modeli indirilemedi."
+fi
 python - <<'PYEOF' || dur "Model indirilemedi."
 from huggingface_hub import hf_hub_download as d, snapshot_download as s
 R = "empiriolabsai/canora-turkish"
@@ -99,6 +108,9 @@ cat > "$PLIST" <<EOF
     <key>HF_HOME</key><string>$MAC/hf</string>
     <key>HF_HUB_OFFLINE</key><string>1</string>
     <key>PHONEMIZER_ESPEAK_LIBRARY</key><string>$ESPEAK_LIB</string>
+    <key>TTS_MOTOR</key><string>$MOTOR</string>
+    <key>YAZGI_KADIN</key><string>${YAZGI_KADIN:-female-01}</string>
+    <key>YAZGI_ERKEK</key><string>${YAZGI_ERKEK:-male-01}</string>
     <key>CANORA_THREADS</key><string>4</string>
     <key>CANORA_IDLE_MIN</key><string>30</string>
     <key>DIKTE_BACKEND</key><string>mlx</string>
@@ -125,7 +137,7 @@ for i in $(seq 1 60); do
 done
 
 # ---------- 6) Gerçek test ve hız ölçümü ----------
-adim "Test: Elif sesi ve dikte (modeller ilk kez yüklenir)"
+adim "Test: ses ($MOTOR) ve dikte (modeller ilk kez yüklenir)"
 A="Authorization: Bearer $TOK"
 curl -s -o /dev/null -X POST "http://127.0.0.1:$PORT/canora/v1/warmup" -H "$A"
 curl -s -o /dev/null -X POST "http://127.0.0.1:$PORT/dikte/v1/warmup" -H "$A"
@@ -141,8 +153,13 @@ curl -s -o /tmp/hermes_elif.mp3 -X POST "http://127.0.0.1:$PORT/canora/v1/audio/
   -d "{\"model\":\"tts-1\",\"input\":\"$TXT\",\"voice\":\"elif\",\"response_format\":\"mp3\"}"
 T1=$(python -c 'import time;print(time.time())')
 SES=$(python -c "import subprocess;print(subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0','/tmp/hermes_elif.mp3'],capture_output=True,text=True).stdout.strip() or 0)")
-python -c "s=float('$SES');t=$T1-$T0;print(f'ELİF : {s:.1f} sn ses {t:.1f} sn\'de üretildi ({s/t if t else 0:.1f}x gerçek zaman)  [VPS: ~1.3x]')"
-afplay /tmp/hermes_elif.mp3 >/dev/null 2>&1 &
+python -c "s=float('$SES');t=$T1-$T0;print(f'KADIN SESİ ($MOTOR): {s:.1f} sn ses {t:.1f} sn\'de üretildi ({s/t if t else 0:.1f}x gerçek zaman)  [VPS Canora: ~1.3x]')"
+[ "$(python -c "print(float('$SES')>1)")" = "True" ] || dur "Kadın sesi boş geldi (kayıt: $LOG)."
+curl -s -o /tmp/hermes_emre.mp3 -X POST "http://127.0.0.1:$PORT/canora/v1/audio/speech" -H "$A" -H "Content-Type: application/json" \
+  -d '{"model":"tts-1","input":"Merhaba, bu erkek sesi testidir.","voice":"emre","response_format":"mp3"}'
+SES2=$(python -c "import subprocess;print(subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0','/tmp/hermes_emre.mp3'],capture_output=True,text=True).stdout.strip() or 0)")
+[ "$(python -c "print(float('$SES2')>0.5)")" = "True" ] && echo "ERKEK SESİ: tamam" || dur "Erkek sesi boş geldi (kayıt: $LOG)."
+afplay /tmp/hermes_elif.mp3 >/dev/null 2>&1 && afplay /tmp/hermes_emre.mp3 >/dev/null 2>&1 &
 
 # Dikte testi: Mac'in kendi Türkçe sesi (Yelda) varsa onunla, yoksa espeak ile örnek kayıt
 if say -v '?' | grep -qi '^Yelda'; then

@@ -1,7 +1,12 @@
-"""Canora Turkish TTS — OpenAI uyumlu /v1/audio/speech sunucusu (sadece CPU).
+"""Türkçe TTS — OpenAI uyumlu /v1/audio/speech sunucusu (sadece CPU).
 
-Model: empiriolabsai/canora-turkish (Apache 2.0). Sesler: elif (kadın), emre (erkek).
-Yükleme kodu model kartındaki resmi örneği izler. Hiçbir yapay zeka API'si / LLM çağrılmaz.
+İki motor (TTS_MOTOR ortam değişkeni):
+  canora (varsayılan, VPS): empiriolabsai/canora-turkish (Apache 2.0). Sesler: elif, emre.
+  yazgi  (Mac):             erkamk/yazgi-tts-1 (Apache 2.0). "elif" yuvası kadın sesine
+                            (YAZGI_KADIN, varsayılan female-01), "emre" yuvası erkek sesine
+                            (YAZGI_ERKEK, varsayılan male-01) bağlanır; eklenti değişmeden çalışır.
+                            female-01..04 / male-01..04 adları da doğrudan kabul edilir.
+Hiçbir yapay zeka API'si / LLM çağrılmaz.
 """
 import asyncio
 import ctypes
@@ -11,6 +16,8 @@ import importlib
 import io
 import os
 import re
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -25,7 +32,11 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 REPO = os.environ.get("CANORA_REPO", "empiriolabsai/canora-turkish")
+MOTOR = os.environ.get("TTS_MOTOR", "canora").strip().lower()
 VOICES = ("elif", "emre")
+YAZGI_MAP = {"elif": os.environ.get("YAZGI_KADIN", "female-01"), "emre": os.environ.get("YAZGI_ERKEK", "male-01")}
+YAZGI_NAMES = tuple(f"{g}-0{i}" for g in ("female", "male") for i in range(1, 5))
+ACCEPTED = VOICES + (YAZGI_NAMES if MOTOR == "yazgi" else ())
 SAMPLE_RATE = 24000
 MAX_PHONEMES = 480          # model kartı: çağrı başına ~500 fonem
 MAX_CHARS = 1200
@@ -111,6 +122,54 @@ class Engine:
         return np.concatenate(pieces[:-1])
 
 
+def _tempo(audio: np.ndarray, speed: float) -> np.ndarray:
+    """Hızı perdeyi bozmadan değiştir (ffmpeg atempo). ffmpeg yoksa sesi olduğu gibi döndür."""
+    ff = shutil.which("ffmpeg")
+    if not ff or abs(speed - 1.0) < 0.01:
+        return audio
+    out = subprocess.run([ff, "-v", "error", "-f", "f32le", "-ar", str(SAMPLE_RATE), "-ac", "1", "-i", "pipe:0",
+                          "-filter:a", f"atempo={speed:.3f}", "-f", "f32le", "pipe:1"],
+                         input=audio.astype("<f4").tobytes(), capture_output=True)
+    if out.returncode != 0 or not out.stdout:
+        return audio
+    return np.frombuffer(out.stdout, dtype="<f4").copy()
+
+
+class YazgiEngine:
+    """yazgı-tts-1: modeli bir kez yükler; Engine ile aynı arayüz (synth, lock)."""
+
+    def __init__(self):
+        import torch
+        from yazgi_tts import YazgiTTS, RATE
+
+        torch.set_num_threads(THREADS)
+        self.rate = int(RATE)
+        self.tts = YazgiTTS()
+        self.lock = threading.Lock()
+
+    def synth(self, text: str, voice: str, speed: float) -> np.ndarray:
+        name = YAZGI_MAP.get(voice, voice)
+        if name not in YAZGI_NAMES:
+            raise ValueError(f"bilinmeyen ses: {voice}")
+        if not text.strip():
+            raise ValueError("seslendirilecek metin yok")
+        with self.lock:
+            audio = self.tts.say(text, voice=name)
+        if hasattr(audio, "detach"):
+            audio = audio.detach().cpu().numpy()
+        arr = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if self.rate != SAMPLE_RATE and arr.size:
+            n = int(round(arr.size * SAMPLE_RATE / self.rate))
+            arr = np.interp(np.linspace(0, arr.size - 1, n), np.arange(arr.size), arr).astype(np.float32)
+        if arr.size == 0:
+            raise ValueError("seslendirilecek metin yok")
+        return _tempo(arr, speed)
+
+
+def make_engine():
+    return YazgiEngine() if MOTOR == "yazgi" else Engine()
+
+
 def encode(audio: np.ndarray, fmt: str) -> tuple[bytes, str]:
     pcm16 = (np.clip(audio, -1.0, 1.0) * 32767.0).astype("<i2")
     if fmt == "mp3":
@@ -163,9 +222,9 @@ class State:
 
 def _load():
     t0 = time.time()
-    log("model yükleniyor")
+    log(f"model yükleniyor ({MOTOR})")
     try:
-        eng = Engine()
+        eng = make_engine()
         # Isınma: modelin ilk çalışması tek seferlik ek süre ister (VPS'te ölçüldü).
         # Bunu uyanırken yap ki videodaki ilk cümle beklemesin.
         try:
@@ -189,6 +248,10 @@ def _preimport():
     """Ağır kütüphaneleri önceden içe aktar; model ağırlıklarını yüklemez."""
     try:
         import torch  # noqa: F401
+        if MOTOR == "yazgi":
+            import yazgi_tts  # noqa: F401
+            State.libs_ready = True
+            return
         import kokoro  # noqa: F401
         from huggingface_hub import hf_hub_download
         sys.path.insert(0, str(Path(hf_hub_download(REPO, "g2p_tr.py")).parent))
@@ -294,7 +357,7 @@ async def health():
     if State.error:
         return JSONResponse({"ready": False, "loading": False, "error": State.error}, status_code=500)
     return {"ready": State.engine is not None, "loading": State.loading, "libs_ready": State.libs_ready,
-            "idle_unload_min": IDLE_MIN, "voices": list(VOICES),
+            "idle_unload_min": IDLE_MIN, "voices": list(VOICES), "motor": MOTOR,
             "memory_mb": rss_mb(), "uptime_min": round((time.time() - START) / 60, 1), "synths": State.synths}
 
 
@@ -317,14 +380,14 @@ async def sleep_now(authorization: Optional[str] = Header(None)):
 @app.get("/v1/audio/voices")
 async def voices(authorization: Optional[str] = Header(None)):
     _check_auth(authorization)
-    return {"voices": list(VOICES)}
+    return {"voices": list(ACCEPTED), "motor": MOTOR}
 
 
 @app.post("/v1/audio/speech")
 async def speech(req: SpeechRequest, authorization: Optional[str] = Header(None)):
     _check_auth(authorization)
     voice = req.voice.lower().strip()
-    if voice not in VOICES:
+    if voice not in ACCEPTED:
         raise HTTPException(status_code=400, detail=f"bilinmeyen ses: {req.voice} (elif veya emre)")
     fmt = "wav" if req.response_format.lower() == "wav" else "mp3"
 
