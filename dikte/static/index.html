@@ -269,7 +269,7 @@
   }
   async function start() {
     if (!KEY) { showSetup("Önce API anahtarını gir."); return; }
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false } }); }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); }
     catch (e) { st.textContent = "Mikrofon izni verilmedi: " + e.name; return; }
     actx = new (window.AudioContext || window.webkitAudioContext)();
     an = actx.createAnalyser(); an.fftSize = 2048; actx.createMediaStreamSource(stream).connect(an);
