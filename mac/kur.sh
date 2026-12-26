@@ -2,6 +2,8 @@
 # Mac mini (Apple Silicon) kurulumu: Türkçe ses + Türkçe dikte, tek servis, Mac açılınca kendiliğinden başlar.
 # Kullanım (Terminal'de):  cd ~/hermes-ses && ./mac/kur.sh
 # Ses motoru: varsayılan yazgı (kadın female-01, erkek male-01). Canora için:  TTS_MOTOR=canora ./mac/kur.sh
+# Dikte modeli: varsayılan turbo (hızlı). Tam sürüm (daha doğru, ~2 kat yavaş):  DIKTE=tam ./mac/kur.sh
+#   Seçim mac/.env'e kaydedilir; turbo'ya dönmek:  DIKTE=turbo ./mac/kur.sh
 # Tekrar çalıştırmak güvenlidir (güncelleme için de aynı komut).
 # Not: macOS'un bash'i eski (3.2); bu betik ona göre yazıldı.
 
@@ -71,10 +73,24 @@ else
   chmod 600 "$MAC/.env"
 fi
 TOK="$(sed -n 's/^TTS_TOKEN=//p' "$MAC/.env")"
+
+# Dikte modeli seçimi (kalıcı)
+case "${DIKTE:-}" in
+  tam)   DIKTE_MLX_MODEL="mlx-community/whisper-large-v3-mlx" ;;
+  turbo) DIKTE_MLX_MODEL="mlx-community/whisper-large-v3-turbo" ;;
+  "")    DIKTE_MLX_MODEL="$(sed -n 's/^DIKTE_MLX_MODEL=//p' "$MAC/.env")" ;;
+  *)     dur "DIKTE=tam ya da DIKTE=turbo olmalı." ;;
+esac
+DIKTE_MLX_MODEL="${DIKTE_MLX_MODEL:-mlx-community/whisper-large-v3-turbo}"
+grep -v '^DIKTE_MLX_MODEL=' "$MAC/.env" > "$MAC/.env.yeni" || true
+printf 'DIKTE_MLX_MODEL=%s\n' "$DIKTE_MLX_MODEL" >> "$MAC/.env.yeni"
+mv "$MAC/.env.yeni" "$MAC/.env"; chmod 600 "$MAC/.env"
+export DIKTE_MLX_MODEL
+echo "Dikte modeli: $DIKTE_MLX_MODEL"
 echo "Anahtar: ${#TOK} karakter, ${TOK:0:4}…${TOK: -4}"
 
 # ---------- 4) Modeller (bir kere indirilir, sonra internet gerekmez) ----------
-adim "Modeller indiriliyor (ses ~350 MB, dikte ~1.6 GB)"
+adim "Modeller indiriliyor (ses ~350 MB, dikte turbo ~1.6 GB / tam ~3 GB)"
 export HF_HOME="$MAC/hf"
 if [ "$MOTOR" = "yazgi" ]; then
   python -c "from yazgi_tts import YazgiTTS; YazgiTTS(); print('yazgı modeli hazır')" || dur "yazgı modeli indirilemedi."
@@ -84,7 +100,8 @@ from huggingface_hub import hf_hub_download as d, snapshot_download as s
 R = "empiriolabsai/canora-turkish"
 for f in ["g2p_tr.py", "config.json", "canora-turkish.pth", "voices/elif.pt", "voices/emre.pt"]:
     d(R, f)
-s("mlx-community/whisper-large-v3-turbo")
+import os
+s(os.environ["DIKTE_MLX_MODEL"])
 print("modeller hazır")
 PYEOF
 
@@ -116,6 +133,7 @@ cat > "$PLIST" <<EOF
     <key>CANORA_THREADS</key><string>4</string>
     <key>CANORA_IDLE_MIN</key><string>30</string>
     <key>DIKTE_BACKEND</key><string>mlx</string>
+    <key>DIKTE_MLX_MODEL</key><string>$DIKTE_MLX_MODEL</string>
     <key>DIKTE_IDLE_MIN</key><string>30</string>
     <key>DIKTE_DATA</key><string>$MAC/data</string>
     <key>PYTHONUNBUFFERED</key><string>1</string>

@@ -163,6 +163,8 @@ cd ~/hermes-ses && ./mac/kur.sh       # araçlar, modeller, otomatik başlatma, 
 - Servis Mac açılınca kendiliğinden başlar (launchd), kayıt: `~/Library/Logs/hermes-ses.log`.
 - Güncelleme: `cd ~/hermes-ses && git pull && ./mac/kur.sh`
 - Modeller sadece kullanılırken bellekte (30 dk boşta kalınca atılır).
+- Dikte modeli: varsayılan `large-v3-turbo` (hızlı). Daha doğru tam sürüm (~3 GB, ~2 kat yavaş):
+  `DIKTE=tam ./mac/kur.sh` — seçim kaydedilir; geri dönmek: `DIKTE=turbo ./mac/kur.sh`
 
 ## Güncelleme
 
