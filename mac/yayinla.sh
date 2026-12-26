@@ -8,6 +8,9 @@ dur() { echo; echo "DUR: $*"; exit 1; }
 
 curl -s --max-time 2 "http://127.0.0.1:$PORT/health" | grep -q '"ok":true' || dur "Servis çalışmıyor. Önce ./mac/kur.sh"
 
+# Homebrew yeni kurulduysa bu kabukta PATH'te olmayabilir
+command -v brew >/dev/null 2>&1 || { [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"; }
+
 TS=""
 if command -v tailscale >/dev/null 2>&1; then TS="tailscale"
 elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then TS="/Applications/Tailscale.app/Contents/MacOS/Tailscale"

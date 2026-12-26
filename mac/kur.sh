@@ -34,6 +34,8 @@ if ! command -v brew >/dev/null 2>&1; then
   fi
 fi
 BREW="$(brew --prefix)"
+# Sonraki Terminal pencerelerinde de brew bulunsun
+grep -qs 'brew shellenv' "$HOME/.zprofile" || echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> "$HOME/.zprofile"
 brew install python@3.12 espeak-ng ffmpeg >/dev/null || dur "brew install başarısız oldu."
 PY="$BREW/opt/python@3.12/bin/python3.12"
 [ -x "$PY" ] || dur "Python 3.12 bulunamadı: $PY"
