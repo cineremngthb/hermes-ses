@@ -147,7 +147,17 @@ cat > "$PLIST" <<EOF
 EOF
 chmod 600 "$PLIST"
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST" || dur "Servis başlatılamadı."
+# Eski servis tamamen kapanana kadar bekle (yoksa "Bootstrap failed: 5" verir)
+for _ in $(seq 1 15); do
+  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
+  sleep 1
+done
+BASLADI=0
+for _ in 1 2 3; do
+  if launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null; then BASLADI=1; break; fi
+  sleep 3
+done
+[ "$BASLADI" = 1 ] || dur "Servis başlatılamadı."
 
 echo -n "Servis açılıyor"
 for i in $(seq 1 60); do
