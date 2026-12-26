@@ -236,13 +236,13 @@
   function contextBefore() { const at = insertAt == null ? txt.selectionStart : insertAt; return txt.value.slice(Math.max(0, at - 200), at); }
 
   // ---------- Kayıt: sessizlikte parça parça gönder ----------
-  let recording = false, stream = null, actx = null, an = null, rec = null, segStart = 0, lastVoice = 0, noise = 0.01, raf = 0, wakeLock = null;
+  let recording = false, stream = null, actx = null, an = null, rec = null, segStart = 0, lastVoice = 0, lastTick = 0, noise = 0.01, raf = 0, wakeLock = null;
   const MIME = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4", ""].find(m => !m || (window.MediaRecorder && MediaRecorder.isTypeSupported(m)));
   let seq = 0, nextOut = 0; const results = new Map(); let queue = Promise.resolve(), pending = 0;
 
   function newRecorder() {
     const r = new MediaRecorder(stream, MIME ? { mimeType: MIME } : undefined);
-    const chunks = []; const my = { r, speech: false, n: -1 };
+    const chunks = []; const my = { r, speech: false, voiced: 0, n: -1 };
     r.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
     r.onstop = () => { if (my.speech) send(new Blob(chunks, { type: r.mimeType || MIME || "audio/webm" })); };
     r.start(); segStart = performance.now();
@@ -258,16 +258,18 @@
     if (rms < noise * 2) noise = noise * 0.98 + rms * 0.02; // arka plan gürültüsünü öğren
     const thr = Math.max(0.012, noise * 3), now = performance.now();
     lvl.style.width = Math.min(100, rms / 0.15 * 100) + "%";
-    if (rms > thr) { lastVoice = now; if (!rec.speech) rec.speech = true; }
+    const dt = lastTick ? Math.min(100, now - lastTick) : 16; lastTick = now;
+    // Tek bir çıtırtı/nefes konuşma sayılmaz: parçada toplam ~0,35 sn ses olmalı
+    if (rms > thr) { lastVoice = now; rec.voiced += dt; if (!rec.speech && rec.voiced >= 350) rec.speech = true; }
     const segLen = now - segStart;
-    // Konuşma bitti (0,7 sn sessizlik) ya da parça çok uzadı (25 sn): parçayı gönder
-    if (rec.speech && ((now - lastVoice > 700 && segLen > 1200) || segLen > 25000)) rotate();
+    // Konuşma bitti (1,1 sn sessizlik) ya da parça çok uzadı (25 sn): parçayı gönder
+    if (rec.speech && ((now - lastVoice > 1100 && segLen > 1500) || segLen > 25000)) rotate();
     else if (!rec.speech && segLen > 30000) rotate(); // uzun sessizlik: boş parçayı at
     raf = requestAnimationFrame(tick);
   }
   async function start() {
     if (!KEY) { showSetup("Önce API anahtarını gir."); return; }
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false } }); }
     catch (e) { st.textContent = "Mikrofon izni verilmedi: " + e.name; return; }
     actx = new (window.AudioContext || window.webkitAudioContext)();
     an = actx.createAnalyser(); an.fftSize = 2048; actx.createMediaStreamSource(stream).connect(an);

@@ -43,7 +43,8 @@ BASE_PROMPT = (
     "Plevral efüzyon saptanmadı. Mediastinal lenfadenopati yok. Karaciğerde 12 mm hipodens lezyon, "
     "T2A hiperintens, difüzyon kısıtlaması göstermiyor. Kontrastlı MR, FLAIR, STIR, subkondral kemik iliği ödemi, "
     "sakroiliit, nodül, kist, hemanjiyom, apendisit, divertikülit, hidronefroz, kolelitiazis, safra kesesi, "
-    "pankreas, dalak, böbrek, sürrenal, aort, vertebra, disk hernisi, ensefalomalazi, iskemi."
+    "pankreas, dalak, böbrek, sürrenal, aort, vertebra, disk hernisi, ensefalomalazi, iskemi. "
+    "Torakal ve lomber vertebralar, kompresyon fraktürü, çökme fraktürü, fraktür, osteofit, spondiloz."
 )
 # Whisper'ın sessizlikte uydurduğu bilinen Türkçe kalıplar
 HALLUCINATIONS = re.compile(
@@ -114,7 +115,9 @@ def apply_fixes(text: str, items: list[dict]) -> str:
 
 def build_prompt(context: str, items: list[dict]) -> str:
     terms = " ".join(dict.fromkeys(i["right"] for i in items if i.get("right")))[:300]
-    ctx = (context or "").strip()[-200:]
+    # Mac (MLX) motorunda VAD yok: önceki metni isteme koyarsak sessiz/gürültülü parçada model onu
+    # aynen tekrar ediyor. Orada bağlam verilmez; yalnızca rapor dili ve terimler ipucu olur.
+    ctx = "" if BACKEND == "mlx" else (context or "").strip()[-200:]
     # Whisper istemi en fazla ~224 jeton; en önemli kısım (öncesindeki cümle) sona gelir
     return " ".join(x for x in (BASE_PROMPT, terms, ctx) if x)[-900:]
 
@@ -122,6 +125,43 @@ def build_prompt(context: str, items: list[dict]) -> str:
 def clean_text(text: str) -> str:
     text = HALLUCINATIONS.sub("", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _norm(s: str) -> str:
+    s = s.replace("I", "ı").replace("İ", "i").lower()
+    return re.sub(r"[^\wçğıöşü]+", " ", s).strip()
+
+
+def drop_echo(text: str, context: str) -> str:
+    """Model sessiz/gürültülü parçada önceki cümleyi tekrar ederse at; parça içindeki tekrarları teke indir."""
+    if not text:
+        return text
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?…])\s+", text) if x.strip()]
+    kept, seen = [], set()
+    tail = _norm((context or "")[-400:])
+    for s in sentences:
+        n = _norm(s)
+        if not n or n in seen:
+            continue
+        if len(n) >= 8 and tail.endswith(n) or (len(n) >= 12 and n in tail[-len(n) * 3:]):
+            continue
+        seen.add(n)
+        kept.append(s)
+    return " ".join(kept)
+
+
+def join_case(text: str, context: str) -> str:
+    """Parça cümlenin ortasından başlıyorsa ilk harfi küçült (kısaltmalara dokunma)."""
+    if not text or len(text) < 2:
+        return text
+    before = (context or "").rstrip()
+    if not before or before[-1] in ".!?…:\n":
+        return text
+    first, second = text[0], text[1]
+    if first.isupper() and second.islower():
+        low = {"I": "ı", "İ": "i"}.get(first, first.lower())
+        return low + text[1:]
+    return text
 
 
 # ---------------- Model yönetimi (tembel yükleme, boşta bırakma) ----------------
@@ -362,5 +402,5 @@ async def transcribe(
             raise HTTPException(status_code=503, detail="model yükleniyor")
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"ses çözülemedi: {type(e).__name__}")
-    text = apply_fixes(clean_text(raw), items)
+    text = join_case(drop_echo(apply_fixes(clean_text(raw), items), context), context)
     return {"text": text, "raw": raw, "audio_sec": round(dur, 2), "proc_sec": round(took, 2)}
