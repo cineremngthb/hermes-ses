@@ -27,7 +27,7 @@
   details { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-top:10px; }
   summary { cursor:pointer; font-weight:600; }
   .row { display:flex; gap:8px; margin:8px 0; flex-wrap:wrap; }
-  input[type=text], input[type=password] { flex:1; min-width:120px; background:#11141a; color:var(--tx); border:1px solid var(--line); border-radius:8px; padding:9px; font-size:15px; }
+  select, input[type=text], input[type=password] { flex:1; min-width:120px; background:#11141a; color:var(--tx); border:1px solid var(--line); border-radius:8px; padding:9px; font-size:15px; }
   #fixlist { list-style:none; padding:0; margin:8px 0 0; max-height:260px; overflow:auto; }
   #fixlist li { display:flex; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--line); font-size:15px; }
   #fixlist li span { flex:1; }
@@ -70,6 +70,8 @@
   <details>
     <summary>Ayarlar ve gizlilik</summary>
     <p class="mut">Ses kaydı sunucuda diske yazılmaz, yazıya çevrilince silinir; metin hiçbir yerde saklanmaz (bu sayfa da saklamaz). Hasta adı, TC, protokol no gibi kimlik bilgisi söyleme.</p>
+    <div class="mut">Mikrofon (bilgisayarda birden çok varsa): liste ilk dikteden sonra dolar.</div>
+    <div class="row"><select id="micsel"><option value="">Tarayıcının seçtiği</option></select></div>
     <div class="mut">Mac adresi (varsa): önce Mac kullanılır, kapalıysa bu sunucu.</div>
     <div class="row"><input id="macurl" type="text" placeholder="https://….ts.net" autocomplete="off"><button id="savemac">Kaydet</button></div>
     <div class="row"><button id="logout">Bu cihazdan anahtarı sil</button><button id="sleep">Modeli şimdi uyut</button></div>
@@ -237,6 +239,7 @@
 
   // ---------- Kayıt: sessizlikte parça parça gönder ----------
   let recording = false, stream = null, actx = null, an = null, rec = null, segStart = 0, lastVoice = 0, lastTick = 0, noise = 0.01, raf = 0, wakeLock = null;
+  let t0 = 0, peak = 0, sent = 0, warned = false;
   const MIME = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4", ""].find(m => !m || (window.MediaRecorder && MediaRecorder.isTypeSupported(m)));
   let seq = 0, nextOut = 0; const results = new Map(); let queue = Promise.resolve(), pending = 0;
 
@@ -244,7 +247,7 @@
     const r = new MediaRecorder(stream, MIME ? { mimeType: MIME } : undefined);
     const chunks = []; const my = { r, speech: false, voiced: 0, n: -1 };
     r.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    r.onstop = () => { if (my.speech) send(new Blob(chunks, { type: r.mimeType || MIME || "audio/webm" })); };
+    r.onstop = () => { if (my.speech) sent++; if (my.speech) send(new Blob(chunks, { type: r.mimeType || MIME || "audio/webm" })); };
     r.start(); segStart = performance.now();
     return my;
   }
@@ -256,7 +259,12 @@
     const buf = new Float32Array(an.fftSize); an.getFloatTimeDomainData(buf);
     let s = 0; for (const x of buf) s += x * x; const rms = Math.sqrt(s / buf.length);
     if (rms < noise * 2) noise = noise * 0.98 + rms * 0.02; // arka plan gürültüsünü öğren
-    const thr = Math.max(0.012, noise * 3), now = performance.now();
+    const now = performance.now(); peak = Math.max(peak, rms);
+    // Kısık mikrofon (çoğu dizüstü): 2,5 sn'de hiç güçlü ses gelmediyse eşik o mikrofona göre iner.
+    // Güçlü ses bir kez gelince (telefon) eski 0,012 eşiği geçerlidir.
+    const quiet = now - t0 > 2500 && peak < 0.03;
+    const thr = quiet ? Math.max(0.0015, peak * 0.35, Math.min(noise * 3, peak * 0.6)) : Math.max(0.012, noise * 3);
+    if (!warned && !sent && now - t0 > 4000 && peak < 0.0015) { warned = true; status(silentMsg()); }
     lvl.style.width = Math.min(100, rms / 0.15 * 100) + "%";
     const dt = lastTick ? Math.min(100, now - lastTick) : 16; lastTick = now;
     // Tek bir çıtırtı/nefes konuşma sayılmaz: parçada toplam ~0,35 sn ses olmalı
@@ -267,12 +275,30 @@
     else if (!rec.speech && segLen > 30000) rotate(); // uzun sessizlik: boş parçayı at
     raf = requestAnimationFrame(tick);
   }
+  function micName() { const a = stream && stream.getAudioTracks()[0]; return (a && a.label) || "bilinmeyen mikrofon"; }
+  function silentMsg() { return "Ses gelmiyor: " + micName() + ". Ayarlar'dan başka mikrofon seç."; }
+  async function listMics() {
+    try {
+      const sel = $("micsel"), cur = localStorage.getItem("dikteMic") || "";
+      const l = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications");
+      while (sel.options.length > 1) sel.remove(1);
+      l.forEach((d, i) => sel.add(new Option(d.label || "Mikrofon " + (i + 1), d.deviceId)));
+      sel.value = l.some(d => d.deviceId === cur) ? cur : "";
+    } catch (e) {}
+  }
+  $("micsel").onchange = () => {
+    const v = $("micsel").value; v ? localStorage.setItem("dikteMic", v) : localStorage.removeItem("dikteMic");
+    if (recording) stop(); st.textContent = "Mikrofon seçildi, 🎙️'a yeniden bas.";
+  };
   async function start() {
     if (!KEY) { showSetup("Önce API anahtarını gir."); return; }
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); }
+    const dev = localStorage.getItem("dikteMic"); // "ideal": seçili mikrofon takılı değilse tarayıcının seçtiği
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(dev ? { deviceId: { ideal: dev } } : {}), echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); }
     catch (e) { st.textContent = "Mikrofon izni verilmedi: " + e.name; return; }
     actx = new (window.AudioContext || window.webkitAudioContext)();
     an = actx.createAnalyser(); an.fftSize = 2048; actx.createMediaStreamSource(stream).connect(an);
+    try { if (actx.state !== "running") await actx.resume(); } catch (e) {} // uykuda kalırsa ses hep 0 ölçülür
+    listMics(); t0 = performance.now(); peak = 0; sent = 0; warned = false; noise = 0.01; lastTick = 0;
     recording = true; mic.classList.add("on"); insertAt = txt.selectionStart; lastVoice = performance.now();
     rec = newRecorder(); tick(); wake();
     try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
@@ -281,10 +307,13 @@
   function stop() {
     if (!recording) return;
     recording = false; cancelAnimationFrame(raf); mic.classList.remove("on"); lvl.style.width = "0";
+    // Hiç parça gitmediyse sessizce atma: ses varsa gönder, yoksa söyle
+    const long = performance.now() - t0 > 1000, dead = long && !sent && peak < 0.0015, msg = dead ? silentMsg() : "";
+    if (long && !sent && !dead && peak > noise * 1.5) rec.speech = true;
     try { rec.r.stop(); } catch (e) {}
     setTimeout(() => { stream.getTracks().forEach(t => t.stop()); try { actx.close(); } catch (e) {} }, 300);
     try { wakeLock && wakeLock.release(); } catch (e) {}
-    status();
+    status(msg);
   }
   mic.onclick = () => recording ? stop() : start();
   document.addEventListener("keydown", (e) => { if (e.key === "F9") { e.preventDefault(); recording ? stop() : start(); } });
